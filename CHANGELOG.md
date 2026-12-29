@@ -6,6 +6,9 @@ versioning follows [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- CI also runs the test suite on PHP 8.5 with Symfony 8.
+
 ## [0.7.2] — 2026-11-08
 
 ### Fixed
