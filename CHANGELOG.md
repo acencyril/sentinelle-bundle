@@ -6,6 +6,9 @@ versioning follows [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `sentinelle:check --format=json`: one entry per check plus overall ok, for monitoring tools.
+
 ### Changed
 - CI also runs the test suite on PHP 8.5 with Symfony 8.
 

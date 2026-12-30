@@ -10,6 +10,7 @@ use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
@@ -50,32 +51,48 @@ class CheckCommand extends Command
         parent::__construct();
     }
 
+    protected function configure(): void
+    {
+        $this->addOption('format', null, InputOption::VALUE_REQUIRED, 'text or json', 'text');
+    }
+
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        $json = 'json' === $input->getOption('format');
         $io = new SymfonyStyle($input, $output);
-        $io->title('Sentinelle');
+        if (!$json) {
+            $io->title('Sentinelle');
+        }
         $problems = [];
+        $checks = [];
+        $record = static function (string $name, bool $ok, string $message) use (&$checks): void {
+            $checks[] = ['name' => $name, 'ok' => $ok, 'message' => $message];
+        };
 
         // The cache. Without it no threshold ever fires.
         try {
             $item = $this->cache->getItem('sentinelle_probe_'.bin2hex(random_bytes(4)));
             $item->set(1)->expiresAfter(10);
             $this->cache->save($item);
-            $io->text('<info>ok</info>   cache responds');
+            $record('cache', true, 'cache responds');
+            if (!$json) { $io->text('<info>ok</info>   cache responds'); }
         } catch (\Throwable $e) {
             $problems[] = 'Cache is unreachable: counters will always return zero, '
                 .'no threshold will ever fire, and detection is disarmed SILENTLY. '
                 .'('.$e->getMessage().')';
+            $record('cache', false, $problems[\array_key_last($problems)]);
         }
 
         // The two tables.
         foreach (['sentinelle_visit', 'sentinelle_blocked_ip'] as $table) {
             try {
                 $this->connection->fetchOne("SELECT COUNT(*) FROM $table");
-                $io->text("<info>ok</info>   table <comment>$table</comment> exists");
+                $record('table_'.$table, true, "table $table exists");
+                if (!$json) { $io->text("<info>ok</info>   table <comment>$table</comment> exists"); }
             } catch (\Throwable) {
                 $problems[] = "Table $table is missing. Run "
                     .'doctrine:migrations:diff then doctrine:migrations:migrate.';
+                $record('table_'.$table, false, $problems[\array_key_last($problems)]);
             }
         }
 
@@ -86,16 +103,20 @@ class CheckCommand extends Command
                 .'but not your own outbound address: an automatic block '
                 .'could lock you out of your own site. Set '
                 .'sentinelle.never_block.ips before going live.';
+            $record('allowlist', false, $problems[\array_key_last($problems)]);
         } else {
-            $io->text(sprintf('<info>ok</info>   %d address(es) allowlisted', \count($declared)));
+            $record('allowlist', true, sprintf('%d address(es) allowlisted', \count($declared)));
+            if (!$json) { $io->text(sprintf('<info>ok</info>   %d address(es) allowlisted', \count($declared))); }
         }
 
         // Where alerts are sent.
         if (false === filter_var($this->recipient, \FILTER_VALIDATE_EMAIL)) {
             $problems[] = sprintf('"%s" is not a valid address: alerts '
                 .'will not be sent.', $this->recipient);
+            $record('recipient', false, $problems[\array_key_last($problems)]);
         } else {
-            $io->text('<info>ok</info>   alerts will go to <comment>'.$this->recipient.'</comment>');
+            $record('recipient', true, 'alerts will go to '.$this->recipient);
+            if (!$json) { $io->text('<info>ok</info>   alerts will go to <comment>'.$this->recipient.'</comment>'); }
         }
 
         /* Current state. This count is guarded because it queries a table whose
@@ -109,6 +130,11 @@ class CheckCommand extends Command
             $active = 0;
         }
 
+        if ($json) {
+            $output->writeln((string) json_encode(['ok' => [] === $problems, 'checks' => $checks, 'dry_run' => $this->dryRun, 'blocked' => $active], \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES));
+
+            return [] === $problems ? Command::SUCCESS : Command::FAILURE;
+        }
         $io->newLine();
         if ($this->dryRun) {
             $io->warning('Dry-run active: Sentinelle detects, logs and alerts, '

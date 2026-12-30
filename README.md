@@ -320,6 +320,7 @@ included.
 
 ```bash
 php bin/console sentinelle:check
+# machine-readable: php bin/console sentinelle:check --format=json
 ```
 
 Checks that the cache answers, both tables exist, the allowlist is not empty and
